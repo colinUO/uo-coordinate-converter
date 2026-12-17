@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UO Coordinate Converter</title>
+<meta name="claude:search" content="A converter for Ultima Online coordinates. Enter tile X.Y coordinates to get sextant latitude and longitude, or enter sextant degrees and minutes to get tile coordinates. Works for Britannia and accepts pasted coordinate text. Similar to UOAM or a sextant calculator.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f1e7;--card:#fffdf8;--ink:#2b2418;--mute:#6f6450;--line:#d9cfba;--accent:#8a4b1f;--accent-ink:#fff;--out:#efe6d0;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1812;--card:#26211a;--ink:#efe6d3;--mute:#a89a80;--line:#41392b;--accent:#d49a5c;--accent-ink:#1c1812;--out:#2f2819}}
+:root[data-theme="dark"]{--bg:#1c1812;--card:#26211a;--ink:#efe6d3;--mute:#a89a80;--line:#41392b;--accent:#d49a5c;--accent-ink:#1c1812;--out:#2f2819}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,'Times New Roman',serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 40px}
+h1{margin:0 0 4px;font-size:1.7rem}
+.sub{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{margin:0 0 12px;font-size:1.1rem;color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:10px}
+label{display:flex;flex-direction:column;font-size:.8rem;color:var(--mute);gap:3px}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100px}
+select{width:auto}
+input.wide{width:100%}
+.out{background:var(--out);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;min-height:2.6em;display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-size:.85rem;background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:6px 12px;cursor:pointer}
+.err{color:#b3321f}
+.note{color:var(--mute);font-size:.85rem}
+.world{margin-bottom:16px}
+</style>
+</head>
+<body>
+<main>
+<h1>UO Coordinate Converter</h1>
+<p class="sub">Tile (X.Y) coordinates &harr; sextant latitude / longitude</p>
+
+<div class="card">
+  <h2>Tile &rarr; Sextant</h2>
+  <div class="row">
+    <label>X (from left)<input id="tx" type="number" inputmode="numeric" value="1323"></label>
+    <label>Y (from top)<input id="ty" type="number" inputmode="numeric" value="1624"></label>
+  </div>
+  <div class="out"><span id="sextOut"></span><button id="copySext">Copy</button></div>
+</div>
+
+<div class="card">
+  <h2>Sextant &rarr; Tile</h2>
+  <div class="row">
+    <label>Lat °<input id="latD" type="number" inputmode="numeric" min="0" max="180" value="0"></label>
+    <label>Lat '<input id="latM" type="number" inputmode="numeric" min="0" max="59" value="0"></label>
+    <label>N/S<select id="latH"><option>N</option><option>S</option></select></label>
+  </div>
+  <div class="row">
+    <label>Long °<input id="lonD" type="number" inputmode="numeric" min="0" max="180" value="0"></label>
+    <label>Long '<input id="lonM" type="number" inputmode="numeric" min="0" max="59" value="0"></label>
+    <label>E/W<select id="lonH"><option>E</option><option>W</option></select></label>
+  </div>
+  <div class="row"><label style="width:100%">Or paste text, e.g. 44o 38'N 122o 0'W
+    <input id="paste" class="wide" type="text" placeholder="44o 38'N 122o 0'W"></label></div>
+  <div class="out"><span id="tileOut"></span><button id="copyTile">Copy</button></div>
+</div>
+
+<p class="note">Formulas from Belxan's UOAM geography article: d = (t &minus; C) &times; 360 / N. The article calls these simplified algorithms, so expect results within about a minute or a tile of the in-game sextant. Sextants only work above ground, so dungeon locations are best kept as tile coordinates.</p>
+<p class="note">Conversion formulas from <a href="https://uo.stratics.com/uoam/geo.shtml">The Geography of UO</a> by Belxan, author of UO Auto-Map.</p>
+</main>
+
+<script>
+const N = {x:5120, y:4096};
+const C = {x:1323, y:1624};
+const $ = id => document.getElementById(id);
+
+function norm(d){ d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; }
+function fmt(d, pos, neg){
+  let m = Math.round(norm(d) * 60);
+  if (m <= -10800) m += 21600;
+  const dir = m < 0 ? neg : pos;
+  m = Math.abs(m);
+  return {deg:Math.floor(m/60), min:m%60, dir};
+}
+const str = (p) => p.deg + "\u00b0 " + p.min + "'" + p.dir;
+
+function tileToSext(){
+  const x = parseFloat($('tx').value), y = parseFloat($('ty').value);
+  const out = $('sextOut');
+  if (isNaN(x) || isNaN(y)) { out.textContent = "Enter X and Y"; return; }
+  const lat = fmt((y - C.y) * 360 / N.y, 'S', 'N');
+  const lon = fmt((x - C.x) * 360 / N.x, 'E', 'W');
+  out.textContent = str(lat) + " " + str(lon);
+}
+
+function sextToTile(){
+  const out = $('tileOut');
+  const latD = parseFloat($('latD').value), latM = parseFloat($('latM').value);
+  const lonD = parseFloat($('lonD').value), lonM = parseFloat($('lonM').value);
+  if ([latD,latM,lonD,lonM].some(isNaN)) { out.textContent = "Enter all values"; return; }
+  const lat = (latD + latM/60) * ($('latH').value === 'S' ? 1 : -1);
+  const lon = (lonD + lonM/60) * ($('lonH').value === 'E' ? 1 : -1);
+  let x = Math.round(norm(lon) * N.x / 360 + C.x);
+  let y = Math.round(norm(lat) * N.y / 360 + C.y);
+  x = ((x % N.x) + N.x) % N.x;
+  y = ((y % N.y) + N.y) % N.y;
+  out.textContent = x + "." + y;
+}
+
+function parsePaste(){
+  const s = $('paste').value;
+  const re = /(\d+)\s*[o\u00b0]\s*(\d+)\s*'?\s*([NSEW])/gi;
+  const hits = [...s.matchAll(re)];
+  if (hits.length < 2) return;
+  for (const h of hits.slice(0,2)) {
+    const dir = h[3].toUpperCase();
+    const pre = (dir === 'N' || dir === 'S') ? 'lat' : 'lon';
+    $(pre + 'D').value = h[1]; $(pre + 'M').value = h[2]; $(pre + 'H').value = dir;
+  }
+  sextToTile();
+}
+
+['tx','ty'].forEach(id => $(id).addEventListener('input', tileToSext));
+['latD','latM','latH','lonD','lonM','lonH'].forEach(id => $(id).addEventListener('input', sextToTile));
+$('paste').addEventListener('input', parsePaste);
+
+function copy(src, btn){
+  const t = $(src).textContent;
+  const done = () => { const o = btn.textContent; btn.textContent = "Copied"; setTimeout(() => btn.textContent = o, 1000); };
+  try { navigator.clipboard.writeText(t).then(done, () => {}); } catch(e) {}
+}
+$('copySext').onclick = e => copy('sextOut', e.target);
+$('copyTile').onclick = e => copy('tileOut', e.target);
+
+tileToSext(); sextToTile();
+</script>
+</body>
+</html>
